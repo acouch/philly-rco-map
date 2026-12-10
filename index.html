@@ -66,6 +66,13 @@
           <div class="col-md-7" id="map-col">
             <h2 hidden>Map</h2>
             <p><div id="layer-toggle"></div></p>
+            <div id="district-select-wrap" class="mb-2">
+              <label for="district-select" class="form-label me-2">Council district:</label>
+              <select id="district-select" class="form-select form-select-sm d-inline-block w-auto">
+                <option value="">All districts</option>
+              </select>
+              <button id="export-csv" type="button" class="btn btn-outline-secondary btn-sm ms-2">Export RCOs in view (CSV)</button>
+            </div>
             <div id="geocoder" class="geocoder"></div>
             <div id="map"></div>
             <div id="about" class="row">
@@ -159,6 +166,51 @@
       const lon = '-75.127795';
       const geo_file = './data.geojson';
       const labels_file = './labels.geojson';
+      const districts_file = './Council_Districts_2024.geojson';
+
+      // Currently selected council district feature (null = all) and the
+      // set of RCO ids (as strings) that intersect it.
+      let currentDistrict = null;
+      let districtRcoIds = null;
+
+      // RCOs currently shown in the list (i.e. in view); used for CSV export.
+      let listedOrgs = [];
+
+      const CSV_COLUMNS = [
+        'organization_name', 'ORG_TYPE_LABEL', 'organization_address',
+        'meeting_location_address', 'primary_name', 'primary_email',
+        'primary_phone', 'p_phone_ext', 'primary_address', 'alternate_name',
+        'alternate_email', 'alternate_phone', 'a_phone_ext', 'alternate_address',
+        'preffered_contact_method', 'websites', 'ORG_MISSION', 'expirationyear',
+        'effective_date', 'lni_id'
+      ];
+
+      function csvCell(value) {
+        if (value === null || value === undefined) return '';
+        let str = String(value).replace(/\r?\n/g, ', ');
+        // Neutralize spreadsheet formula injection.
+        if (/^[=+\-@\t]/.test(str)) str = "'" + str;
+        return '"' + str.replace(/"/g, '""') + '"';
+      }
+
+      function exportCsv() {
+        const rows = [CSV_COLUMNS.map(csvCell).join(',')];
+        listedOrgs.forEach(org => {
+          rows.push(CSV_COLUMNS.map(col => csvCell(org[col])).join(','));
+        });
+        const blob = new Blob(['\ufeff' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        const district = currentDistrict ? '-district-' + currentDistrict.properties.DISTRICT : '';
+        a.href = url;
+        a.download = 'rcos-in-view' + district + '.csv';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      }
+
+      document.getElementById('export-csv').addEventListener('click', exportCsv);
 
       let store = [];
       let clicked = 0;
@@ -302,6 +354,7 @@
         for (i in features) {
           orgs.push(features[i].properties);
         }
+        listedOrgs = orgs;
         addToList(orgs, "window-orgs");
       }
 
@@ -501,10 +554,13 @@
           if (rco.properties.ORG_TYPE_LABEL == type) {
             let id = String(rco.properties.lni_id);
             rco.id = id;
+            const beforeId = map.getLayer('district-outline') ? 'district-outline' : undefined;
+            const visibility = rcoInDistrict(id) ? 'visible' : 'none';
             map.addLayer({
               'id': id,
               'type': 'fill',
               'source': id + '-source',
+              'layout': { 'visibility': visibility },
               'paint': {
                 'fill-opacity': [
                   'case',
@@ -514,16 +570,17 @@
                   ],
                 'fill-color': rco.properties.color,
               }
-            });
+            }, beforeId);
             map.addLayer({
               'id': id + '-line',
               'type': 'line',
               'source': id + '-source',
+              'layout': { 'visibility': visibility },
               'paint': {
                 'line-color': '#444',
                 'line-width': 1
                 }
-            });
+            }, beforeId);
           }
           i++;
         });
@@ -546,14 +603,91 @@
               'text-justify': 'auto',
               'icon-image': ['get', 'icon']
             },
-            'filter': ['==', 'ORG_TYPE_LABEL', type]
+            'filter': labelFilter(type)
+        });
+      }
+
+      function labelFilter(type) {
+        const typeFilter = ['==', 'ORG_TYPE_LABEL', type];
+        if (!districtRcoIds) return typeFilter;
+        const names = districtRcoNames();
+        return ['all', typeFilter, ['in', ['get', 'organization_name'], ['literal', names]]];
+      }
+
+      // ---- Council district selection ----
+      function rcoInDistrict(id) {
+        return !districtRcoIds || districtRcoIds.has(String(id));
+      }
+
+      function districtRcoNames() {
+        return data_global
+          .filter(rco => districtRcoIds.has(String(rco.properties.lni_id)))
+          .map(rco => rco.properties.organization_name);
+      }
+
+      function setDistrict(map, districts, data, layersOnMap, value) {
+        const labelLayerExists = !!map.getLayer('all-labels');
+        if (!value) {
+          currentDistrict = null;
+          districtRcoIds = null;
+        } else {
+          currentDistrict = districts.features.find(f => String(f.properties.DISTRICT) === value);
+          districtRcoIds = new Set(
+            data.filter(rco => turf.booleanIntersects(rco, currentDistrict))
+                .map(rco => String(rco.properties.lni_id))
+          );
+        }
+
+        map.getSource('district').setData(currentDistrict || { type: 'FeatureCollection', features: [] });
+
+        // Show only matching RCOs of the current type.
+        data.filter(rco => rco.properties.ORG_TYPE_LABEL == currentType).forEach(rco => {
+          const id = String(rco.properties.lni_id);
+          const vis = rcoInDistrict(id) ? 'visible' : 'none';
+          if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', vis);
+          if (map.getLayer(id + '-line')) map.setLayoutProperty(id + '-line', 'visibility', vis);
+        });
+        if (labelLayerExists) map.setFilter('all-labels', labelFilter(currentType));
+
+        if (currentDistrict) {
+          map.fitBounds(turf.bbox(currentDistrict), { padding: 30 });
+        }
+        // moveend may not fire if the view doesn't change, so refresh directly.
+        setTimeout(() => updateFeaturesForListing(map, layersOnMap, data), 500);
+      }
+
+      function addDistrictSelect(map, districts, data, layersOnMap) {
+        const select = document.getElementById('district-select');
+        districts.features
+          .map(f => String(f.properties.DISTRICT))
+          .sort((a, b) => a - b)
+          .forEach(d => {
+            const opt = document.createElement('option');
+            opt.value = d;
+            opt.textContent = 'District ' + d;
+            select.appendChild(opt);
+          });
+        select.addEventListener('change', () => {
+          setDistrict(map, districts, data, layersOnMap, select.value);
+        });
+
+        map.addSource('district', {
+          'type': 'geojson',
+          'data': { type: 'FeatureCollection', features: [] }
+        });
+        map.addLayer({
+          'id': 'district-outline',
+          'type': 'line',
+          'source': 'district',
+          'paint': { 'line-color': '#000', 'line-width': 3, 'line-dasharray': [2, 1] }
         });
       }
 
       function updateFeaturesForListing(map, layersOnMap, data) {
         const features = map.queryRenderedFeatures({ layers: layersOnMap[currentType] });
         if (features) {
-          const uniqueFeatures = getUniqueFeatures(features, 'id');
+          const uniqueFeatures = getUniqueFeatures(features, 'id')
+            .filter(f => rcoInDistrict(f.properties.lni_id));
           const sortedFeatures = uniqueFeatures.sort((a, b) => a.properties.organization_name > b.properties.organization_name ? 1 : -1 );
 
           renderListings(sortedFeatures, data);
@@ -618,13 +752,17 @@
       map.addControl(new mapboxgl.NavigationControl());
       mapInset.addControl(new mapboxgl.NavigationControl());
 
+      let data_global = [];
+
       fetch(labels_file)
       .then(response => response.json())
       .then(label_data => {
         fetch(geo_file)
         .then(response => response.json())
-        .then(unsorted => {
+        .then(async unsorted => {
+          const districts = await fetch(districts_file).then(response => response.json());
           const data = unsorted.features.sort((a, b) => a.properties.organization_name > b.properties.organization_name ? 1 : -1 );
+          data_global = data;
           data.forEach((org, i) => org.properties.color = colors[i]);
 
           map.on('load', () => {
@@ -636,6 +774,7 @@
               'data': label_data
             });
             addLabels(map, label_data, currentType);
+            addDistrictSelect(map, districts, data, layersOnMap);
 
             const initialOrgData = data.filter(org => {
               const id = String(org.properties.lni_id);
@@ -646,6 +785,7 @@
               return true
             });
             const initialOrgs = initialOrgData.map(org => org.properties);
+            listedOrgs = initialOrgs;
             addToList(initialOrgs, "window-orgs");
             map.on('moveend', () => {
               updateFeaturesForListing(map, layersOnMap, data);
