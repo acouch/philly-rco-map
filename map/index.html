@@ -5,13 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta http-equiv="X-UA-Compatible" content="ie=edge">
     <title>Philadelphia RCO Map</title>
-    <link rel="icon" href="./favicon.ico" type="image/x-icon">
+    <link rel="icon" href="/favicon.ico" type="image/x-icon">
     <link href="/assets/bootstrap/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-4bw+/aepP/YC94hEpVNVgiZdgIC5+VKNBQNGCHeKRQN+PtmoHDEXuppvnDJzQIu9" crossorigin="anonymous">
 
     <link href="/assets/mapbox-gl/mapbox-gl.css" rel="stylesheet">
     <script src="/assets/mapbox-gl/mapbox-gl.js"></script>
     <script src="/assets/turf.min.js"></script>
-    <script src="./colors.js"></script>
     <script src="/assets/mapbox-gl/mapbox-gl-geocoder.min.js"></script>
     <link rel="stylesheet" href="/assets/mapbox-gl/mapbox-gl-geocoder.css" type="text/css">
     <link rel="stylesheet" href="/assets/style.css">
@@ -20,55 +19,63 @@
   <body>
     <div>
       <main>
-      <div id="rco-map" style="height: 600px"></div>
+      <div id="rco-map" role="region" aria-label="RCO map" style="height: 600px"></div>
       <script>
-        const index = '/rcos/index.json';
-        const urlParams = new URLSearchParams(window.location.search);
-        const rco = urlParams.get('rco');
-        const zoom = urlParams.get('zoom');
-        fetch(index)
-          .then(response => response.json())
-          .then(data => {
-            const org_id = Object.entries(data).find((name) => name[1] == rco)[0];
-            const file = '/rcos/' + org_id + '.geojson';
-            fetch(file)
-              .then(response => response.json())
-              .then(rco_data => {
-              const center = turf.center(rco_data);
-              const lat = center.geometry.coordinates[1];
-              const lon = center.geometry.coordinates[0];
+        const params = new URLSearchParams(window.location.search);
+        const container = document.getElementById('rco-map');
 
-              mapboxgl.accessToken = 'pk.eyJ1IjoiYWNvdWNoMSIsImEiOiJDTy0zMFJrIn0.hewU0mOW08Wm5-0-Qr8TpQ';
-              const map = new mapboxgl.Map({
-                container: 'rco-map',
-                style: 'mapbox://styles/mapbox/light-v11',
-                center: [lon, lat],
-                zoom: zoom ? zoom : 13
-              });
+        async function loadMap() {
+          const index = await fetch('/rcos/index.json');
+          if (!index.ok) throw new Error('Could not load the RCO directory.');
+          const organizations = await index.json();
 
-              map.on('load', () => {
-                map.addSource('rco', {
-                  'type': 'geojson',
-                  'data': rco_data 
-                });
-                map.addLayer({
-                  'id': 'rco',
-                  'type': 'line',
-                  'source': 'rco',
-                  'layout': {
-                    'line-join': 'round',
-                    'line-cap': 'round'
-                  },
-                  'paint': {
-                    'line-color': '#888',
-                    'line-width': 6
-                  }
-                });
-              });
-              map.addControl(new mapboxgl.NavigationControl());
-              mapInset.addControl(new mapboxgl.NavigationControl());
+          // Keep existing name-based embeds working. New links use the L&I ID
+          // so that a change to the organization's name won't break a bookmark.
+          const id = params.get('id') ?? Object.keys(organizations).find(
+            key => organizations[key] === params.get('rco')
+          );
+          if (!Object.hasOwn(organizations, id)) {
+            showMessage('This RCO could not be found.');
+            return;
+          }
+
+          const response = await fetch('/rcos/' + id + '.geojson');
+          if (!response.ok) throw new Error('Could not load this RCO.');
+          const feature = await response.json();
+          document.title = organizations[id] + ' | Philadelphia RCO Map';
+          container.setAttribute('aria-label', organizations[id]);
+          const zoom = params.get('zoom');
+          const view = zoom && Number.isFinite(Number(zoom))
+            ? { center: turf.center(feature).geometry.coordinates, zoom: Number(zoom) }
+            : { bounds: turf.bbox(feature), fitBoundsOptions: { padding: 24 } };
+
+          mapboxgl.accessToken = 'pk.eyJ1IjoiYWNvdWNoMSIsImEiOiJDTy0zMFJrIn0.hewU0mOW08Wm5-0-Qr8TpQ';
+          const map = new mapboxgl.Map({
+            container: 'rco-map',
+            style: 'mapbox://styles/mapbox/light-v11',
+            ...view
+          });
+          map.on('load', () => {
+            map.addSource('rco', { type: 'geojson', data: feature });
+            map.addLayer({
+              id: 'rco',
+              type: 'line',
+              source: 'rco',
+              layout: { 'line-join': 'round', 'line-cap': 'round' },
+              paint: { 'line-color': '#888', 'line-width': 6 }
             });
           });
+          map.addControl(new mapboxgl.NavigationControl());
+        }
+
+        function showMessage(message) {
+          const link = document.createElement('a');
+          link.href = '/';
+          link.textContent = 'Browse all RCOs';
+          container.replaceChildren(message + ' ', link);
+        }
+
+        loadMap().catch(() => showMessage('The RCO map could not be loaded.'));
       </script>
       </main>
     </div>
