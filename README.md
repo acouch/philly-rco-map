@@ -3,6 +3,12 @@ This was created to make it easier to find your local RCO. The city publishes a 
 
 This map was built with a GeoJSON file <a href="https://opendataphilly.org/datasets/registered-community-organizations-rco-boundaries/">shared on OpenDataPhilly.org</a>, and adds additional information like <a href="https://github.com/acouch/philly-rco-map/blob/main/data-updates.csv">website and mission</a>. The project is <a href="https://github.com/acouch/philly-rco-map">hosted on github</a>.
 
+## Link to one RCO
+
+Use **Map link** on an RCO card or in its details to open a map you can bookmark or share.
+For example, [this map](https://map.rco.community/map/?id=203) uses the L&I ID and fits the entire boundary.
+Add `&zoom=12` to set a zoom level. Existing `?rco=` links using an organization name still work.
+
 ## Data Updates
 
 To add data to the map:

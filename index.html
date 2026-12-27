@@ -384,6 +384,7 @@
             <div class="card-body" style="border-color: ${org.color}">
               <h5 class="card-title">${org.organization_name}</h5>
               <button type="button" class="btn btn-outline-secondary btn-sm org-modal-button" data-bs-toggle="modal" data-bs-target="#orgModal" data-org-id="${org.lni_id}">more info</button>
+              <a class="btn btn-outline-secondary btn-sm" href="/map/?id=${org.lni_id}">Map link</a>
             </div>
           </div></div>`
       }
@@ -446,6 +447,7 @@
           </div>
         </div>
         <div class="modal-footer">
+          <a class="btn btn-outline-primary" href="/map/?id=${org.lni_id}">Map link</a>
           <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
         </div></div>`
       }
